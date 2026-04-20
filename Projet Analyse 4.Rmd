@@ -1,0 +1,515 @@
+---
+title: "Projet d'Analyse 4"
+author: "Madina Mountaga TALL"
+date: "2026-01-20"
+output:
+  word_document: default
+  pdf_document: default
+---
+
+# Importation des librairies
+
+```{r}
+library(readr)
+library(dplyr)
+library(tidyr)
+library(ggplot2)
+library(FactoMineR)
+library(factoextra)
+library(corrplot)
+library(tibble)
+```
+
+# A) Importation et prise en main
+
+## 1) Importation du fichier Excel
+
+```{r}
+df <- read.csv(file.choose())
+df
+```
+
+La base contient des parcelles foncières de la ville de Thiès, chacune identifiée par un code unique (ID_parcelle). Elle regroupe plusieurs types d’informations:
+
+*Localisation: Quartier, Zone urbaine (Centre, Périurbain, Rural/périphérie), coordonnées GPS*
+
+Caractéristiques physiques: Surface (m²), Front, Pente.
+
+*Accessibilité: Distances au centre-ville, aux routes principales, à la gare, au marché, à l’école et aux services de santé.*
+
+Infrastructures: couverture en électricité, eau, assainissement, voirie pavée, internet.
+
+*Statut foncier: présence ou non de titre foncier, régularisation.*
+
+Risques et conformité: risque d’inondation, risque de litige, conformité urbanistique.
+
+*Valeurs économiques: prix au m², prix total, rendement locatif.*
+
+Attractivité: score global d’attractivité (0–100) (La capacité d'un site à attirer des activité ou des populations).
+
+Cette diversité d’indicateurs permet d’analyser à la fois la valeur économique des terrains, leur accessibilité, leur niveau d’équipement et leurs vulnérabilités.
+
+## 2) Affichons dim, glimpse et head de df
+
+```{r}
+dim(df)     #Renvoie les dimensions du tableau de données.
+glimpse(df) #Donne une vue transposée du tableau : chaque variable est listée avec son type et un aperçu des premières valeurs.
+head(df)    #Affiche les 6 premières lignes du tableau.
+
+```
+
+## 3) Vérification de valeurs manquantes
+
+```{r}
+sum(is.na(df))      #Compte le nombre total de valeurs manquantes dans tout le tableau.    
+colSums(is.na(df))  #Compte les valeurs manquantes colonne par colonne.      
+is.na(df)           #Renvoie un tableau logique (TRUE/FALSE) indiquant pour chaque cellule si elle est manquante ou non.
+```
+
+## 4) Nombre de quartiers différents et de zones urbaines
+
+```{r}
+quart_dif = n_distinct(df$Quartier)        #Renvoie le nombre de quariers.
+quart_dif
+zone_urb_dif = n_distinct(df$Zone_urbaine) #Renvoie le nombre de zone urbaine.
+zone_urb_dif
+```
+
+# B) Identification des variables
+
+## 5) Listes des variables qualitatives et quantitatives
+
+```{r}
+quanti <- df %>% select(where(is.numeric)) %>% names()
+quali  <- df %>% select(where(~is.factor(.) | is.character(.))) %>% names()
+
+cat("les  variables quantitatives sont :", quanti, "\n")
+
+cat("\n")
+cat("les  variables qualitatives sont :", quali, "\n")
+str(quanti)
+
+
+#Ce bloc de code permet de distinguer automatiquement les variables quantitatives et qualitatives dans la base de données.  
+
+```
+
+## 6) Liste de variables actives pour l'ACP
+
+```{r}
+vars_actives <- df[, c(
+  "Distance_centre_km",
+  "Prix_m2_FCFA",
+  "Distance_sante_km",
+  "Voirie_pavee_.",
+  "Surface_m2",
+  "Score_attractivite_0_100",
+  "Risque_inondation_0_100",
+  "Prix_total_FCFA",
+  "Couverture_internet_.",
+  "Couverture_eau_."
+)]
+
+```
+
+# Détection des valeurs abérrantes et traitements
+
+# Détection
+
+```{r}
+
+# 1. Boxplots individuels pour chaque variable 
+par(mfrow = c(3, 4)) # organisation en grille (3 lignes, 4 colonnes) 
+for (var in names(vars_actives)) { boxplot(vars_actives[[var]], main = var, col = "lightblue") } 
+# 2. Détection des valeurs aberrantes par variable
+outliers_list <- lapply(vars_actives,
+                      function(x) { boxplot.stats(x)$out })
+
+# 3. Détection des outliers par boxplot pour chaque variable
+outliers_list <- lapply(vars_actives, function(x) {
+  boxplot.stats(x)$out
+})
+
+# 4. Afficher les valeurs aberrantes détectées
+outliers_list
+
+```
+
+## Traitement des valeurs abérrantes:
+
+```{r}
+# 1. Fonction pour remplacer les outliers par la médiane
+replace_outliers <- function(x) {
+  stats <- boxplot.stats(x)
+  outliers <- stats$out
+  x[x %in% outliers] <- median(x, na.rm = TRUE)
+  return(x)
+}
+
+# 2. Application à toutes les variables actives
+vars_transformed <- as.data.frame(lapply(vars_actives, replace_outliers))
+
+summary(vars_transformed)
+
+```
+
+# C) Analyse Descriptive(EDA)
+
+## 7) Min/max/moyenne/ecart-type:
+
+### \*Prix_m2_FCFA:
+
+```{r}
+summary(df$Prix_m2_FCFA)
+sd(df$Prix_total_FCFA)
+```
+
+Le prix du mètre carré des parcelles à Thiès varie fortement: le minimum est de 12,000 FCFA, le maximum atteint 110,587 FCFA, la moyenne est de 57,578 FCFA et la médiane est de 56,154 FCFA. Cela montre une distribution assez équilibrée.
+
+### \*Surface_m2:
+
+```{r}
+summary(df$Surface_m2)
+sd(df$Surface_m2)
+```
+
+La surface des parcelles varie entre 120 m² (min) et 678 m² (max), ce qui montre une grande diversité de tailles. La moyenne est de 319 m² tandis que la médiane est de 308 m².
+
+### \*Distance_centre_km:
+
+```{r}
+summary(df$Distance_centre_km) 
+sd(df$Distance_centre_km)
+```
+
+Les parcelles se trouvent entre 0,3 km et 11,73 km du centre-ville. La moyenne est de 5,04 km et la médiane de 4,74 km, ce qui montre une distribution équilibrée.
+
+### \*Risque_litige_0_100:
+
+```{r}
+summary(df$Risque_litige_0_100)
+sd(df$Risque_litige_0_100)
+```
+
+Le risque de litige lié aux parcelles varie entre 0 et 88,9 sur une échelle de 0 à 100. La moyenne est de 36,42 et la médiane de 40,20 ; ce qui montre une tendance modérée mais avec des cas à risque élevé.
+
+### \*Risque_inondation_0_100:
+
+```{r}
+summary(df$Risque_inondation_0_100)
+sd(df$Risque_inondation_0_100)
+```
+
+Le risque d’inondation varie entre 0 et 75 sur une échelle de 0 à 100. La moyenne est de 35,29 et la médiane de 35,35. Certaines parcelles sont très peu exposées, tandis que d’autres présentent un risque élevé.
+
+## 8) Faire au moins:
+
+### - 2 histogrammes:
+
+#### \*Prix_m2_FCFA:
+
+```{r}
+ggplot(df, aes(Prix_m2_FCFA)) +
+  geom_histogram(bins = 25, fill = "darkblue") +
+  theme_minimal()
+```
+
+L’histogramme montre la distribution des prix au mètre carré des parcelles. On observe que la majorité des terrains ont un prix situé entre 40,000 et 80,000 FCFA, avec une concentration autour de la moyenne. Quelques parcelles ont des prix très bas ou très élevés, ce qui confirme la hétérogénéité foncière déjà observée dans les statistiques descriptives. Cette visualisation permet de repérer les classes de prix les plus fréquentes et les cas extrêmes.
+
+#### \* Surface_m2:
+
+```{r}
+ggplot(df, aes(Surface_m2)) +
+  geom_histogram(bins = 20, fill = "violet") +
+  theme_minimal()
+```
+
+L’histogramme montre la répartition des surfaces des parcelles. On observe que les petites surfaces (autour de 100 à 200 m²) sont les plus fréquentes, avec un pic à environ 15 parcelles. La fréquence diminue progressivement pour les surfaces plus grandes, ce qui reflète une prépondérance des petits terrains dans la base.
+
+### - 2 Boxplots:
+
+#### \*Prix_m2_FCFA selon Zone_urbaine:
+
+```{r}
+table(df$Zone_urbaine )
+ggplot(df, aes(x = Zone_urbaine , y = Prix_m2_FCFA, fill = Zone_urbaine )) +
+  geom_boxplot() +
+  labs(title = " Le prix du m² selon la Zone_urbaine ",
+       x = "Zone_urbaine ", y = "Prix du m² (FCFA)") +
+  theme_minimal()
+```
+
+Le boxplot compare les prix au mètre carré selon trois zones : centre urbain, périurbain et rural/périphérie. On observe que les prix sont plus élevés dans le centre urbain, avec une médiane autour de 80,000 FCFA, tandis que les zones périurbaines tournent autour de 55,000 FCFA, et les zones rurales autour de 30,000 FCFA. La dispersion est plus forte en périphérie, avec plusieurs valeurs extrêmes. Ce graphique illustre l’impact de la localisation sur la valeur foncière : plus on s’éloigne du centre, plus les prix baissent.
+
+#### \*Risque_litige_0_100 selon Titre_foncier:
+
+```{r}
+ggplot(df, aes(x = Titre_foncier , y = Risque_litige_0_100, fill = Titre_foncier )) +
+  geom_boxplot() +
+  labs(title = "Le risque de litige selon le titre foncier ",
+       x = "Titre foncier", y = "Risquen litige") +
+  theme_minimal()
+```
+
+Ce boxplot met en évidence une différence nette entre les parcelles titrées et non titrées en matière de risque de litige. Les terrains sans titre foncier présentent un risque médian plus élevé et une variabilité plus importante, avec plusieurs cas extrêmes. À l’inverse, les parcelles avec titre sont globalement plus sécurisées, avec un risque plus faible et plus stable. Cela souligne l’importance du statut juridique dans la protection foncière.
+
+### - Graphique en barre en proportion
+
+```{r}
+ggplot(df, aes(Statut_regularisation)) +
+  geom_bar(aes(y = after_stat(prop), group = 1), fill = "purple") +
+  scale_y_continuous(labels = scales::percent) +
+  theme_minimal()
+```
+
+Ce graphique illustre la répartition des parcelles selon leur statut de régularisation. On constate que la majorité des terrains sont régularisés, ce qui témoigne d’un effort de formalisation foncière. Les parcelles non régularisées restent nombreuses. Enfin, les parcelles en cours de régularisation sont minoritaires. Cette distribution permet de comprendre les enjeux juridiques liés à la sécurisation du foncier.
+
+# D) Corrélation (diagnostique redondance)
+
+## 9) Construction de la matrice de corrélation des variables quantitatives actives
+
+```{r}
+quanti_actives <- data.frame(
+  Distance_centre= df$Distance_centre_km,
+  Prix_m2= df$Prix_m2_FCFA,
+  Prix_total= df$Prix_total_FCFA,
+  Voirie_pavee = df$Voirie_pavee_.,
+  Surface_m2 = df$Surface_m2,
+  Distance_sante_km = df$Distance_sante_km,
+  Risque_inondation = df$Risque_inondation_0_100,
+  score_attractivite = df$Score_attractivite_0_100,
+  Couverture_internet = df$Couverture_internet_.,
+  Couverture_eau = df$Couverture_eau_.
+)
+
+matrice_correlation <- cor(quanti_actives, use = "complete.obs")
+matrice_correlation
+
+```
+
+## 10) Corrplot de la matrice de corrélation
+
+```{r}
+corrplot(matrice_correlation,
+         method = "color", #Les corrélations sont représentées par des couleurs
+         type = "upper", #Affiche uniquement la partie supérieure de la matrice
+         order = "hclust", #Les variables sont réordonnées selon une classification hiérarchique 
+         tl.col = "black", #Couleur des labels 
+         tl.srt = 45,   #Rotation des labels à 45
+         addCoef.col = "black",   #Ajoute les coefficients de corrélation directement sur le graphique
+         cl.pos = "n", #Supprime la légende des couleur
+         cl.cex = 0.6,  #Taille du texte de la légende des couleurs 
+         addCoefasPercent = TRUE,  #Affiche les coefficients en pourcentage 
+         number.cex = 0.5)  #Taille des nombres affichés 
+
+   
+```
+
+## 11) Interprétation de 3 relations forte:
+
+#### \*Une corrélation positive attendue:
+
+La couverture en eau est fortemant corrélée positivement avec la couverture en internet et la corrélation est de 83%. Les zones bien équipées en eau sont souvent aussi raccordées à l’internet. Cela traduit le niveau global d’infrastructure et de modernités d’un quartiers.
+
+#### \*Une corrélation négative atteartier.ndue:
+
+La distance du centre-ville est moyennement corrélé négativement avec le prix total et la corrélation est de -58%.
+
+#### \*Une redondance à traiter:
+
+Le prix total est fortement corrélé positivement avec la surface du terrain, avec une corrélation de +98%. Le prix total dépend directement de la surface. Cela signifie que ces deux variables apportent presque la même information, ce qui crée une redondance statistique dans l'analyse.
+
+# E) Réalisation de l'ACP
+
+## 12) Centrage et réduction sur les variables actives
+
+```{r}
+vars_actives 
+var_active = data.frame(vars_actives)  #Convertit vars_actives en data frame nommé var_active, pour faciliter les traitements statistiques.
+
+var <- scale(var_active,center = TRUE,scale =TRUE)
+#Résultat : toutes les variables ont une moyenne = 0 et une variance = 1, ce qui est obligatoire pour l’ACP.
+```
+
+## 13) Affichage des valeurs propres plus le scree plot
+
+```{r}
+# Réalisation de l'ACP
+resultat_acp <- PCA(var, graph = FALSE)     # Lance l’ACP sur les données standardisées. Le résultat est stocké dans resultat_acp.
+
+# Afficher les résultats de l'ACP
+print(resultat_acp)
+
+#Tableau des valeurs propres
+resultat_acp$eig
+
+valp <- resultat_acp$eig    # Extrait les valeurs propres et les stocke dans valp
+valp
+
+#screeplot
+barplot(valp[,2], names.arg=1:nrow(valp),     # un diagramme en barres qui montre la part de variance expliquée par chaque axe.
+       main = "Pourcentage de la variance expliquée par chaque composante",
+       xlab = "Composantes principales",
+       ylab = "Pourcentage de variance expliquée",
+       col ="steelblue")
+
+# Add connected line segments to the plot
+lines(x = 1:nrow(valp), valp[, 2],     
+      type="b", pch=19, col = "red")   # Ajoute une courbe rouge reliant les barres pour mieux visualiser le “coude” du graphique.
+
+
+```
+
+## 14) Choix du nombre d'axes à conserver:
+
+Les deux premiers axes ont été conservés car ils expliquent ensemble 70 % de l’information totale. Le coude observé sur le scree plot après le deuxième axe indique que les axes suivants apportent peu d’information supplémentaire, ce qui justifie leur exclusion de l’interprétation.
+
+# F) Interprétation des variables
+
+## 15) Cercle de corrélation coloré par cos2 puis par contribution
+
+### \*Par co2:
+
+```{r}
+# Cercle de corrélation des variables en utilisant la qualité de la représentation (cos2)
+fviz_pca_var(resultat_acp, 
+             col.var = "cos2", 
+             gradient.cols = c("blue", "yellow", "red"), 
+             repel = TRUE, # Éviter le chevauchement des étiquettes 
+             title = "Cercle de Corrélation des Variables")
+```
+
+Le cercle de corrélation montre que les deux premiers axes (Dim1 et Dim2) expliquent près de 70,0% de la variance totale, ce qui permet une interprétation fiable des variables bien représentées.
+
+Les variables Score_attractivite_0_100, Prix_m2_FCFA, Prix_total_FCFA, Voirie_pavee\_ et Couverture_internet\_ sont fortement corrélées positivement : les parcelles les plus chères et mieux équipées sont aussi les plus attractives.
+
+À l’inverse, la variable Surface_m2 est corrélée négativement avec ce bloc, indiquant que les grandes parcelles, souvent situées en périphérie, sont moins attractives et moins valorisées.
+
+De plus, Distance_centre_km et Risque_inondation_0_100 sont positivement corrélés : plus une parcelle est éloignée du centre, plus son risque d’inondation est élevé.
+
+Enfin, Couverture_eau\_ est positivement associée à l’attractivité, ce qui signifie que les parcelles bien desservies en eau sont également mieux valorisées.
+
+### \*Par contrib:
+
+```{r}
+# Cercle de corrélation des variables en utilisant la contribution (contrib)
+fviz_pca_var(resultat_acp, 
+             col.var = "contrib", 
+             gradient.cols = c("blue", "yellow", "red"), 
+             repel = TRUE, # Éviter le chevauchement des étiquettes
+             title = "Cercle de Corrélation des Variables")
+
+```
+
+Ce cercle de corrélation met en évidence les variables qui structurent le plan factoriel selon leur contribution aux axes Dim1 et Dim2.
+
+\*Dim1 (48,9%) oppose deux profils bien distincts:
+
+-A gauche : les variables Distance_centre_km et Risque_inondation_0_100, fortement contributives, traduisent un profil de parcelles éloignées du centre et plus exposées aux risques.
+
+-A droite : les variables Score_attractivite_0_100, Prix_m2_FCFA, Prix_total_FCFA, Voirie_pavee\_, Couverture_internet\_ et Couverture_eau\_ forment un bloc cohérent. Elles indiquent des parcelles centrales, bien desservies, attractives et à forte valeur économique.
+
+\*Dim2 (20,3%) révèle une opposition plus modérée :
+
+\- En haut : les variables liées à la valorisation (prix, attractivité, équipements) contribuent davantage.
+
+-En bas : la variable Surface_m2 se distingue par sa position opposée. Elle indique que les grandes parcelles sont souvent moins chères et moins attractives, ce qui reflète un profil plus rural ou périphérique.
+
+# G) Interprétation des des individus
+
+## 19) Nuage de points des individus colorés par cos2 puis contribution
+
+### \*Par contribution:
+
+```{r}
+# Contributions des variables  à pC1"
+fviz_contrib(resultat_acp, choice = "var", axes = 1, top = 10)
+# Contributions des variables à PC2
+fviz_contrib(resultat_acp, choice = "var", axes = 2, top = 10)
+
+# Nuage de points des individus en utilisant la contribution (contrib)
+fviz_pca_ind(resultat_acp,  col.ind="contrib") +
+scale_color_gradient2(low="blue", mid="blue", 
+                      high="red", midpoint=0.50)+
+  theme_minimal()
+```
+
+\*Contribution_Dim1: Ce graphique présente les contributions des variables à la première dimension (Dim1), qui explique à elle seule 48,9% de la variance totale. Un trait rouge est placé à 10% pour servir de seuil visuel : les variables dont la contribution dépasse ce seuil sont considérées comme structurantes pour l’axe. Ce graphique permet d’identifier rapidement les variables qui participent le plus à la construction de l’axe Dim1.
+
+Ces variables sont : Score_attractivite_0_100, Prix_m2_FCFA, Distance_centre_km, Voirie_pavee\_, Couverture_internet\_, Couverture_eau\_, et Prix_total_FCFA.
+
+\*Contribution_Dim2: Ce graphique présente les contributions des variables à la deuxième dimension (Dim2), qui explique 20.3% de la variance totale. Ce graphique permet d’identifier les variables qui structurent Dim2.
+
+Ces variables sont : Couverture_eau\_, Surface_m2, Couverture_internet\_, Prix_total_FCFA, Distance_sante_km, Voirie_pavee\_, et Distance_centre_km.
+
+\*Graphique des individus: Ce graphique représente les individus (parcelles) projetés sur le plan factoriel formé par Dim1 et Dim2. Chaque point correspond à une parcelle, et sa couleur indique sa contribution à la construction du plan : du bleu (faible contribution) au rouge (forte contribution). Les individus en rouge ou rose vif sont ceux qui structurent le plus le plan : ils sont bien projetés et influencent fortement les deux axes. À l’inverse, les individus en bleu sont moins représentatifs sur ce plan.
+
+### \*Par cos2:
+
+```{r}
+# Nuage de points des individus en utilisant la qualité de représentation (cos2)
+fviz_pca_ind(resultat_acp,  col.ind="cos2") +
+scale_color_gradient2(low="blue", mid="blue", 
+                      high="red", midpoint=0.50)+
+  theme_minimal()
+
+
+```
+
+Graphiques des individus: Ce graphique montre la position des individus (parcelles) sur le plan formé par Dim1 et Dim2. Chaque point représente une parcelle, et sa couleur indique la qualité de sa représentation sur ce plan, mesurée par le cos². Les couleurs vont du bleu (faible qualité) au rouge (très bonne qualité). Les individus en rouge ou rose sont bien projetés sur le plan Dim1–Dim2 : leur position est fiable et leur interprétation pertinente. À l’inverse, les individus en bleu sont mal représentés sur ce plan et pourraient être mieux interprétés sur d’autres axes.
+
+## 20) Citez trois parcelles atypiques:
+
+Nous avons les parcelles: 38, 85, 60.
+
+## 21) Réalisation d'un biplot filtré
+
+```{r}
+# Filtrer les individus avec cos² > 50%
+ind_cos2 <- apply(resultat_acp$ind$cos2, 1, max) > 0.5
+
+# Filtrer les variables avec cos² > 50%
+var_cos2 <- apply(resultat_acp$var$cos2, 1, max) > 0.5
+
+# Créer un graphique combiné des individus et des variables
+fviz_pca_biplot(resultat_acp,
+                select.ind = list(cos2 = 0.5), # Sélectionner les individus avec cos² > 50%
+                select.var = list(cos2 = 0.5), # Sélectionner les variables avec cos² > 50%
+                repel = TRUE, # Éviter le chevauchement des étiquettes
+                title = "Biplot des Individus et des Variables (cos² > 50%)",
+                col.ind = "blue", # Couleur des individus
+                col.var = "red" # Couleur des variables
+                )
+```
+
+Le groupe de variables constitué de Score_attractivite_0_100, Prix_m2_FCFA, Prix_total_FCFA, Voie_pavee\_, Couverture_internet\_, Couverture_eau\_ sont proches et donc fortement corrélés. Ce groupe est situé à droite du plan et est proche du premier groupe d’individus constitué des parcelles :85,86,75,72,19,116,96,49,87,30,36,5,97,106,51,117,46,68,46,73,60,34,16,78,10,7,73,9,61,71,32,52,81,56,66,56,105,79,26. Ces individus prennent les valeurs maximales de ces variables-là, autrement dit ils sont simillaires.
+
+Le groupe de variables constitué de Distance_centre_km et Distance_sante_km est également cohérent et orienté vers la gauche du plan. Les variables sont proches du deuxième groupe d’individus constitué des parcelles : 2, 4, 11, 18, 20, 22, 24, 25, 28, 29, 31, 35, 37, 38, 42, 43, 54, 55, 57, 59, 64, 70, 77, 83, 84, 90, 93, 94, 98, 99, 102, 108, 109, 111, 113, 114, 115, 119, 120. Ces individus prennent les valeurs maximales de ces variables-là, autrement dit ils sont similaires.
+
+En guise de conclusion, les deux groupes de variables et d’individus sont opposés. Le premier groupe d’individus est caractérisé par une forte attractivité et une bonne desserte, contrairement au deuxième groupe d’individus qui est marqué par une éloignement, une faible accessibilité et une vulnérabilité spatiale.
+
+## 22) Ajout d'une variable qualitative dans l'ACP
+
+```{r}
+df_acp <- cbind(vars_actives, Zone_urbaine = df$Zone_urbaine)
+
+which(names(df_acp) == "Zone_urbaine")  
+
+resultat_acp <- PCA(df_acp, 
+                    scale.unit = TRUE, 
+                    quali.sup = c(11), 
+                    graph = TRUE)
+resultat_acp
+```
+
+L’ajout de cette variable permet de visualiser la répartition spatiale des parcelles :
+
+-Les parcelles en centre urbain sont regroupées à droite du plan, proches des variables Score_attractivite, Prix_m2, Prix_total, Voie_pavee, Couverture_internet et Couverture_eau. Elles sont bien desservies, attractives et fortement valorisées.
+
+-Les parcelles rurales/périphériques sont situées à gauche du plan, proches des variables Distance_centre_km, Distance_sante_km et Risque_inondation. Elles sont éloignées, moins équipées et plus exposées aux risques.
+
+-Les parcelles périurbaines sont dispersées entre les deux pôles, traduisant une variabilité intermédiaire en termes d’équipements et de valorisation.
+
+# CONCLUSION GENERALE:
+
+En somme, l’Analyse des Composantes Principales met en évidence une opposition nette entre les variables et les individus : les parcelles du centre urbain se distinguent par une forte attractivité, une bonne desserte en infrastructures (voirie, eau, internet) et des valeurs immobilières élevées, tandis que les parcelles rurales ou périphériques sont caractérisées par leur éloignement, leur faible accessibilité aux services et une exposition accrue aux risques ; les parcelles périurbaines occupent une position intermédiaire, traduisant une diversité de situations entre attractivité et vulnérabilité. Cette structuration spatiale révèle une polarisation territoriale entre zones centrales valorisées et zones périphériques fragiles, avec un gradient intermédiaire en périurbain, confirmant que la localisation influence fortement les conditions d’équipement, d’attractivité et de valorisation foncière, ce qui constitue un outil d’aide à la décision pour l’aménagement et la planification urbaine.
